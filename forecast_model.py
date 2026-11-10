@@ -4,6 +4,7 @@ import torch.optim as optim
 import numpy as np
 from torch.utils.data import DataLoader, Dataset
 from database import Database
+from config import CRYPTO_INFLUENCERS
 import pandas as pd
 
 class TimeSeriesDataset(Dataset):
@@ -40,14 +41,34 @@ OUTPUT_LEN = 5
 db = Database()
 
 for symbol in ['BTCUSDT']:
-    df = pd.read_sql(
+    binance = pd.read_sql(
         "SELECT * FROM feature_data WHERE symbol = ? ORDER BY open_time ASC",
         db.conn,
         params = (symbol,)
     )
 
-data = df.drop(columns=["symbol", "open_time"])
-data["label"] += 1 
+binance["open_time"] = pd.to_datetime(binance["open_time"])
+binance["label"] += 1 
+
+tweets = pd.read_sql(
+    "SELECT created_at, sentiment FROM twitter_data WHERE sentiment IS NOT NULL",
+    db.conn
+) 
+
+db.close()
+
+tweets["created_at"] = pd.to_datetime(tweets["created_at"])
+tweets["timeframe"] = tweets["created_at"].dt.floor("30min")
+
+agg = tweets.groupby("timeframe").agg(
+    tweet_count=("sentiment", "count"),
+    avg_sentiment=("sentiment", "mean")
+).reset_index()
+
+data = binance.merge(agg, left_on="open_time", right_on="timeframe", how="left")
+data = data.drop(columns=["symbol", "open_time", "timeframe"])
+data = data[[c for c in data.columns if c != "label"] + ["label"]]
+data[["tweet_count", "avg_sentiment"]] = data[["tweet_count", "avg_sentiment"]].fillna(0)
 
 split = int(len(data) * 0.8)
 
@@ -66,8 +87,7 @@ val_dataset = TimeSeriesDataset(val_data.values, INPUT_LEN, OUTPUT_LEN)
 train_loader = DataLoader(train_dataset, batch_size=64, shuffle=True)
 val_loader = DataLoader(val_dataset, batch_size=64, shuffle=False)
 
-model = LSTMModel(input_size=7, hidden_size=64, num_layers=2, output_len=OUTPUT_LEN)
-
+model = LSTMModel(input_size=data.shape[1] - 1, hidden_size=64, num_layers=2, output_len=OUTPUT_LEN)
 criterion = nn.CrossEntropyLoss()
 optimizer = optim.Adam(model.parameters(), lr=1e-3)
 
