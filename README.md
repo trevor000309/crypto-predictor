@@ -6,7 +6,7 @@ A work-in-progress pipeline that collects crypto market and social data, trains 
 
 ## Pipeline
 
-1. **Collect data** – 30-minute candles for BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT from Binance (incremental updates, stored in SQLite). Tweets from a few crypto influencers via twitterapi.io.
+1. **Collect data** – 30-minute candles for BTCUSDT, ETHUSDT, SOLUSDT, BNBUSDT from Binance (incremental updates, stored in SQLite). Tweets from a few crypto influencers via the timeline collector.
 2. **Score tweets** – sentiment with a Hugging Face model (`ElKulako/cryptobert`), aggregated per 30-minute candle and tested as model features (experiment below).
 3. **Build features and labels** – technical indicators and a direction label (below).
 4. **Train** – PyTorch LSTM (`forecast_model.py`).
@@ -109,7 +109,13 @@ source venv/bin/activate
 pip install -r requirements.txt
 ```
 
-Create a `.env` file in the project root:
+To collect new tweets after the TwitterAPI.io shutdown, put
+`TWITTER_PROVIDER=blipbird` and your separate `BLIPBIRD_API_KEY` in the
+project's `.env`. Timeline reads are paid per returned post, including rows
+before the local cutoff. The first backfill can span several years. Try one
+handle and a short `days_back` first. Existing SQLite data is retained.
+
+Unset `TWITTER_PROVIDER` to restore the legacy configuration (service retired):
 
 ```
 TWITTER_API_KEY=your_key_here
