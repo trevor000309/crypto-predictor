@@ -10,7 +10,9 @@ load_dotenv()
 
 class TwitterCollector:
     def __init__(self):
-        self.api_key = os.environ.get("TWITTER_API_KEY")
+        self.blipbird = os.environ.get("TWITTER_PROVIDER") == "blipbird"
+        key_name = "BLIPBIRD_API_KEY" if self.blipbird else "TWITTER_API_KEY"
+        self.api_key = os.environ.get(key_name, "").strip()
 
     def _extract_text(self, tweet: dict):
         # Use original text if it's a retweet
@@ -20,11 +22,15 @@ class TwitterCollector:
 
     def get_influencer_tweets(self, username: str, days_back: int = 730):
         # https://docs.twitterapi.io/api-reference/endpoint/get_user_last_tweets
-        url = f"https://api.twitterapi.io/twitter/user/last_tweets"
+        if self.blipbird and not self.api_key:
+            raise ValueError("BLIPBIRD_API_KEY is required for TWITTER_PROVIDER=blipbird")
+        host = "api.blipbird.com" if self.blipbird else "api.twitterapi.io"
+        url = f"https://{host}/twitter/user/last_tweets"
         headers = {"X-API-Key": self.api_key}
         params = {"userName": username}
 
         cursor = ""
+        seen_cursors = set()
         all_tweets = []
 
         print(f"Fetching tweets for {username}...")
@@ -35,7 +41,11 @@ class TwitterCollector:
 
             for attempt in range(3):
                 try:
-                    response = requests.get(url, headers=headers, params=params)
+                    response = requests.get(url, headers=headers, params=params, timeout=30, allow_redirects=False)
+                    if 300 <= response.status_code < 500 and response.status_code != 429:
+                        print(f"Timeline request stopped for {username} (HTTP {response.status_code})")
+                        return pd.DataFrame(all_tweets)
+                    response.raise_for_status()
                     data = response.json()
                     break
                 except requests.exceptions.RequestException as e:
@@ -75,10 +85,13 @@ class TwitterCollector:
                 })
 
             cursor = data.get("next_cursor")
+            if self.blipbird and (not data.get("has_next_page") or cursor in seen_cursors):
+                break
             if not cursor:
                 print(f"Finished fetching for {username}")
                 break
 
+            seen_cursors.add(cursor)
             print(f"{len(all_tweets)} tweets collected so far...")
 
         return pd.DataFrame(all_tweets)
